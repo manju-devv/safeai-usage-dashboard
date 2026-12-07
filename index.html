@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fa">
+  <title>Service usage | Operations</title>
+  <style>
+    :root { color-scheme: light; --ink:#162331; --muted:#667687; --line:#e2e8ef; --blue:#2364d2; --teal:#138b83; --red:#b5473f; --surface:#fff; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f5f7fa; color:var(--ink); font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px, calc(100% - 40px)); margin:48px auto; }
+    header { display:flex; align-items:flex-end; justify-content:space-between; gap:24px; margin-bottom:28px; }
+    .eyebrow { color:var(--blue); font-size:12px; font-weight:750; letter-spacing:.12em; text-transform:uppercase; }
+    h1 { margin:5px 0 4px; font-size:clamp(28px,4vw,38px); letter-spacing:-.04em; line-height:1.15; }
+    .subtitle { margin:0; color:var(--muted); }
+    label { display:block; color:var(--muted); font-size:12px; font-weight:700; margin-bottom:6px; }
+    select { min-width:200px; padding:10px 36px 10px 12px; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--ink); font:inherit; }
+    .cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:18px; }
+    .card,.panel { background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 8px #1d35570a; }
+    .card { padding:18px 20px; min-height:126px; }
+    .card-label { color:var(--muted); font-size:13px; font-weight:650; }
+    .value { margin:8px 0 2px; font-size:30px; line-height:1.15; font-weight:760; letter-spacing:-.04em; }
+    .hint { color:var(--muted); font-size:12px; }
+    .panel { padding:22px 24px; }
+    .panel-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:12px; }
+    h2 { margin:0; font-size:17px; letter-spacing:-.02em; }
+    .panel-note { margin:3px 0 0; color:var(--muted); font-size:13px; }
+    .legend { color:var(--muted); font-size:12px; white-space:nowrap; }
+    .legend i { display:inline-block; width:9px; height:9px; margin-right:5px; border-radius:50%; background:var(--blue); }
+    #chart { width:100%; height:248px; overflow:visible; }
+    .quality { margin-top:16px; padding:13px 16px; border-radius:10px; background:#fff8e8; color:#654c1b; font-size:13px; }
+    .quality strong { color:#493713; }
+    .quality[hidden] { display:none; }
+    .error { margin-top:14px; color:var(--red); }
+    footer { margin-top:14px; color:var(--muted); font-size:12px; }
+    @media(max-width:760px) { main { margin:28px auto; } header { align-items:flex-start; flex-direction:column; } .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } select { width:100%; } }
+    @media(max-width:420px) { main { width:calc(100% - 24px); } .cards { gap:9px; } .card { padding:14px; min-height:112px; } .value { font-size:25px; } .panel { padding:17px 14px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">Operations overview</div>
+        <h1>Service usage</h1>
+        <p class="subtitle" id="date-range">Last 30 days</p>
+      </div>
+      <div>
+        <label for="service-filter">Service</label>
+        <select id="service-filter"><option value="all">All services</option></select>
+      </div>
+    </header>
+    <section class="cards" aria-label="Usage summary">
+      <article class="card"><div class="card-label">Requests</div><div class="value" id="requests">—</div><div class="hint">Across selected period</div></article>
+      <article class="card"><div class="card-label">Error rate</div><div class="value" id="error-rate">—</div><div class="hint" id="errors-hint">Failed requests / total</div></article>
+      <article class="card"><div class="card-label">Net cost</div><div class="value" id="cost">—</div><div class="hint">Credits included</div></article>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Daily request volume</h2><p class="panel-note">Total requests per day for the selected service</p><p class="panel-note" id="latency-summary">Average daily p95: —</p></div><div class="legend"><i></i>Requests <span style="margin-left:12px;color:#b5473f">× No data</span></div></div>
+      <svg id="chart" role="img" aria-label="Daily requests chart" viewBox="0 0 1000 250" preserveAspectRatio="none"></svg>
+    </section>
+    <div class="quality" id="quality" role="status" hidden></div>
+    <div class="error" id="error" role="alert" hidden></div>
+    <footer>Daily p95 values are averaged across records with a latency measurement. Missing dates appear as × markers. Exact duplicate rows are counted once.</footer>
+  </main>
+  <script>
+    const number = new Intl.NumberFormat('en-US');
+    const money = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', maximumFractionDigits:2 });
+    const filter = document.querySelector('#service-filter');
+    let servicesLoaded = false;
+
+    function drawChart(rows, dates) {
+      const svg = document.querySelector('#chart');
+      const grouped = new Map();
+      for (const row of rows) grouped.set(row.date, (grouped.get(row.date) || 0) + (Number.isFinite(row.requests) ? row.requests : 0));
+      const axisDates = dates.length ? dates : [...grouped.keys()].sort();
+      const points = axisDates.map((date) => ({ date, value: grouped.has(date) ? grouped.get(date) : null }));
+      svg.replaceChildren();
+      const ns = 'http://www.w3.org/2000/svg';
+      const add = (tag, attrs = {}, parent = svg, text = '') => {
+        const element = document.createElementNS(ns, tag);
+        for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
+        if (text) element.textContent = text;
+        parent.append(element);
+        return element;
+      };
+      if (!points.length) { add('text', { x:500, y:125, 'text-anchor':'middle', fill:'#667687', 'font-size':14 }, svg, 'No usage data'); return; }
+      const max = Math.max(...points.filter((point) => point.value !== null).map((point) => point.value), 1);
+      const left = 42, right = 992, top = 14, bottom = 208;
+      const coordinates = points.map((point,index) => ({ ...point, x:left + (points.length === 1 ? 0 : index * (right-left)/(points.length-1)), y:point.value === null ? null : bottom - point.value/max*(bottom-top) }));
+      add('line', { x1:left, y1:bottom, x2:right, y2:bottom, stroke:'#e2e8ef' });
+      add('line', { x1:left, y1:top, x2:right, y2:top, stroke:'#eef1f5' });
+      add('text', { x:0, y:top+4, fill:'#8793a0', 'font-size':11 }, svg, number.format(max));
+      add('text', { x:0, y:bottom+4, fill:'#8793a0', 'font-size':11 }, svg, '0');
+      let segment = [];
+      const segments = [];
+      for (const point of coordinates) {
+        if (point.value === null) { if (segment.length) segments.push(segment); segment = []; }
+        else segment.push(point);
+      }
+      if (segment.length) segments.push(segment);
+      for (const line of segments) {
+        const path = line.map((point,index) => `${index ? 'L' : 'M'} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ');
+        if (line.length > 1) add('path', { d:path, fill:'none', stroke:'#2364d2', 'stroke-width':3, 'stroke-linecap':'round', 'stroke-linejoin':'round' });
+        for (const point of line) {
+          const dot = add('circle', { cx:point.x, cy:point.y, r:3, fill:'#2364d2' });
+          add('title', {}, dot, `${point.date}: ${number.format(point.value)} requests`);
+        }
+      }
+      for (const point of coordinates.filter((item) => item.value === null)) {
+        add('line', { x1:point.x-4, y1:bottom-5, x2:point.x+4, y2:bottom+3, stroke:'#b5473f', 'stroke-width':2 });
+        const mark = add('line', { x1:point.x-4, y1:bottom+3, x2:point.x+4, y2:bottom-5, stroke:'#b5473f', 'stroke-width':2 });
+        add('title', {}, mark, `${point.date}: no record`);
+      }
+      add('text', { x:left, y:238, fill:'#8793a0', 'font-size':11 }, svg, points[0].date.slice(5));
+      add('text', { x:right, y:238, 'text-anchor':'end', fill:'#8793a0', 'font-size':11 }, svg, points[points.length-1].date.slice(5));
+    }
+
+    async function load() {
+      const errorBox = document.querySelector('#error');
+      errorBox.hidden = true;
+      try {
+        const response = await fetch(`/api/usage?service=${encodeURIComponent(filter.value)}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load usage data');
+        if (!servicesLoaded) {
+          for (const service of data.services) {
+            const option = document.createElement('option'); option.value = service; option.textContent = service; filter.append(option);
+          }
+          servicesLoaded = true;
+        }
+        const m = data.metrics;
+        document.querySelector('#requests').textContent = number.format(m.requests);
+        document.querySelector('#error-rate').textContent = `${(m.errorRate * 100).toFixed(2)}%`;
+        document.querySelector('#errors-hint').textContent = `${number.format(m.errors)} failed requests`;
+        document.querySelector('#cost').textContent = money.format(m.costUsd);
+        document.querySelector('#latency-summary').textContent = `Average daily p95: ${m.averageP95Ms === null ? 'no data' : `${Math.round(m.averageP95Ms)} ms`} · ${number.format(m.latencySamples)} samples, ${number.format(m.missingLatencyCount)} missing`;
+        document.querySelector('#date-range').textContent = data.dateRange ? `${data.dateRange.start} to ${data.dateRange.end}` : 'No usage data';
+        drawChart(data.rows, data.dates);
+        const q = data.quality;
+        const notices = [];
+        if (q.duplicateCount) notices.push(`${q.duplicateCount} exact duplicate row${q.duplicateCount === 1 ? '' : 's'} removed from totals`);
+        if (q.conflictingDuplicateCount) notices.push(`${q.conflictingDuplicateCount} date/service pair${q.conflictingDuplicateCount === 1 ? '' : 's'} have multiple differing records`);
+        if (q.invalidCount) notices.push(`${q.invalidCount} malformed row${q.invalidCount === 1 ? '' : 's'} rejected`);
+        if (m.negativeCostCount) notices.push(`${m.negativeCostCount} negative cost value${m.negativeCostCount === 1 ? '' : 's'} included as possible credit`);
+        const quality = document.querySelector('#quality');
+        quality.hidden = notices.length === 0;
+        quality.replaceChildren();
+        if (notices.length) {
+          const strong = document.createElement('strong');
+          strong.textContent = 'Data quality: ';
+          quality.append(strong, document.createTextNode(notices.join(' · ')));
+        }
+      } catch (error) {
+        errorBox.textContent = `${error.message}. Check that the dashboard server is running.`;
+        errorBox.hidden = false;
+      }
+    }
+    filter.addEventListener('change', load);
+    load();
+  </script>
+</body>
+</html>

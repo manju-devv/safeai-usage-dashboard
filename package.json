@@ -1,0 +1,10 @@
+{
+  "name": "safeai-usage-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A small, dependency-free service usage dashboard",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}
