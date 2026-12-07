@@ -57,4 +57,4 @@ const server = http.createServer((request, response) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => console.log(`Usage dashboard running at http://localhost:${PORT}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`Usage dashboard running at http://localhost:${PORT}`));
